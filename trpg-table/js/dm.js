@@ -61,9 +61,10 @@
 
   function updateStatus(text) {
     const s = App.$("#dm-status");
-    const live = !!App.settings.apiKey;
+    const useClaude = App.claudeDM?.available && (!App.settings.apiKey || App.claudeDM.deepseekBlocked);
+    const live = !!App.settings.apiKey || useClaude;
     s.className = "status-dot" + (busy ? " busy" : live ? " live" : "");
-    s.textContent = text || (busy ? "DM 正在想…" : live ? App.settings.model : "演示模式");
+    s.textContent = text || (busy ? "DM 正在想…" : useClaude ? "Claude 当 DM" : live ? App.settings.model : "演示模式");
     App.$("#chat-send").disabled = busy;
   }
 
@@ -178,8 +179,21 @@
     };
 
     try {
-      if (!App.settings.apiKey) await demo(reply, paint);
-      else await stream(reply, paint);
+      await App.claudeDM?.get();
+      const viaClaude = () => App.claudeDM.ask(buildMessages(), (t) => { reply.content = t; paint(); });
+      if (App.settings.apiKey && !App.claudeDM?.deepseekBlocked) {
+        try { await stream(reply, paint); }
+        catch (err) {
+          // 在 Claude 网页链接里，DeepSeek 可能被挡住：自动换成 Claude 当 DM
+          if (!App.claudeDM?.available || !App.claudeDM.isBlocked(err)) throw err;
+          App.claudeDM.deepseekBlocked = true;
+          App.state.chat.splice(App.state.chat.length - 1, 0, { role: "note", content: "这个网页链接连不上 DeepSeek，已自动换成 Claude 当 DM。" });
+          reply.content = "";
+          render();
+          await viaClaude();
+        }
+      } else if (App.claudeDM?.available) await viaClaude();
+      else await demo(reply, paint);
       if (!reply.content.trim()) reply.content = "（DM 没有回话，再试一次？）";
       applyTags(reply);
       App.ledger?.afterReply(reply); // 【获得】【失去】【线索】【推进】【场景】…，见 ledger.js
