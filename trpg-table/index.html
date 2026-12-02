@@ -16,6 +16,7 @@
 <link rel="stylesheet" href="css/components.css">
 <!-- 「星轨」主题的变量和装饰，放在最后，只在选中这个主题时生效 -->
 <link rel="stylesheet" href="css/theme-astral.css">
+<link rel="stylesheet" href="css/dice3d.css">
 </head>
 <body>
 
@@ -89,10 +90,16 @@
   <section class="area-dice panel" aria-labelledby="dice-title">
     <header class="panel-head">
       <h2 id="dice-title">判定</h2>
+      <div class="panel-tools">
       <label class="field-inline small">
         <input type="checkbox" id="dice-to-dm" checked>
         <span>结果告诉 DM</span>
       </label>
+      <label class="field-inline small">
+        <input type="checkbox" id="dice-3d" checked>
+        <span>3D 骰子</span>
+      </label>
+      </div>
     </header>
     <div class="panel-body dice-body">
       <div class="dice-result" id="dice-result" aria-live="polite">
@@ -307,7 +314,9 @@
 <script src="presets/default.js"></script>
 <script src="presets/penacony-13th-hour.js"></script>
 <script src="js/store.js"></script>
+<script src="js/vendor/three.min.js"></script>
 <script src="js/dice.js"></script>
+<script src="js/dice3d.js"></script>
 <script src="js/sheet.js"></script>
 <script src="js/props.js"></script>
 <script src="js/board.js"></script>
