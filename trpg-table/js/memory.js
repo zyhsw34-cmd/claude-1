@@ -41,7 +41,7 @@
 
   async function summarize(force) {
     const st = App.story(), s = App.settings;
-    if (summarizing || !s.apiKey) return false;
+    if (summarizing || (!s.apiKey && !App.claudeDM?.available)) return false;
     const end = App.state.chat.length - KEEP;
     if (end <= st.summarizedUpTo || (!force && !needsSummary())) return false;
     summarizing = true;
@@ -63,7 +63,7 @@
       "【新的一段对话】",
       chunk
     ].join("\n");
-    try {
+    async function viaDeepseek() {
       const res = await fetch(s.baseUrl.replace(/\/+$/, "") + "/chat/completions", {
         method: "POST",
         headers: { "Content-Type": "application/json", "Authorization": "Bearer " + s.apiKey },
@@ -77,7 +77,19 @@
       });
       if (!res.ok) throw new Error("HTTP " + res.status);
       const j = await res.json();
-      const text = j.choices?.[0]?.message?.content?.trim();
+      return j.choices?.[0]?.message?.content?.trim();
+    }
+    try {
+      let text;
+      const viaClaude = async () => (await App.claudeDM.ask([{ role: "user", content: prompt }])).trim();
+      if (s.apiKey && !App.claudeDM?.deepseekBlocked) {
+        try { text = await viaDeepseek(); }
+        catch (err) {
+          if (!App.claudeDM?.available || !App.claudeDM.isBlocked(err)) throw err;
+          App.claudeDM.deepseekBlocked = true;
+          text = await viaClaude();
+        }
+      } else text = await viaClaude();
       if (!text) throw new Error("空回复");
       st.summary = text;
       st.summarizedUpTo = end;
@@ -180,7 +192,7 @@
       App.save(); renderPanel();
     });
     App.$("#mem-summarize").addEventListener("click", async () => {
-      if (!App.settings.apiKey) { App.$("#mem-summary-meta").textContent = "要先在设置里填 DeepSeek 密钥，才能自动整理。"; return; }
+      if (!App.settings.apiKey && !App.claudeDM?.available) { App.$("#mem-summary-meta").textContent = "要先在设置里填 DeepSeek 密钥，才能自动整理。"; return; }
       App.$("#mem-summary-meta").textContent = "正在整理…";
       const ok = await summarize(true);
       renderPanel();

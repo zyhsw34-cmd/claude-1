@@ -83,10 +83,14 @@ window.App = window.App || {};
     App.save();
   };
 
-  App.exportSave = function () {
+  App.exportSave = async function () {
     const blob = new Blob([JSON.stringify(App.state, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
     const d = new Date();
+    const name = `跑团存档-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}.json`;
+    // 在 Claude 网页链接里打开时，用它自带的「保存文件」
+    const dl = window.claude?.use ? await window.claude.use("downloads").catch(() => null) : null;
+    if (dl) { try { await dl.save({ filename: name, data: blob }); } catch (e) {} return; }
     a.href = URL.createObjectURL(blob);
     a.download = `跑团存档-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}.json`;
     a.click();
