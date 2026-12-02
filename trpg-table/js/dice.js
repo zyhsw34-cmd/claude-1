@@ -27,13 +27,15 @@
     if (!terms) return null;
     let total = 0;
     const pieces = [];
+    const dice = [];   // 每一颗骰子的面数和点数，给 3D 动画用
     terms.forEach((t) => {
       if (t.flat != null) { total += t.sign * t.flat; pieces.push(`${t.sign < 0 ? "-" : "+"}${t.flat}`); return; }
       const rolls = Array.from({ length: t.count }, () => rand(t.sides));
+      rolls.forEach((value) => dice.push({ sides: t.sides, value }));
       total += t.sign * rolls.reduce((a, b) => a + b, 0);
       pieces.push(`${t.sign < 0 ? "-" : "+"}${t.count}d${t.sides}[${rolls.join(",")}]`);
     });
-    return { expr, total, text: pieces.join(" ").replace(/^\+/, "") };
+    return { expr, total, dice, text: pieces.join(" ").replace(/^\+/, "") };
   }
 
   /* 属性检定 */
@@ -53,7 +55,7 @@
     const tierLabel = tiers[tier]?.label || "";
     const success = tiers.length ? tier <= tiers.findIndex((t) => t.min === 0) : (crit || (!fumble && total >= dc));
     return {
-      attrKey, dc, mode, nat, bonus, total, crit, fumble, success, margin, tier, tierLabel,
+      attrKey, dc, mode, die: r.die, nat, bonus, total, crit, fumble, success, margin, tier, tierLabel,
       rolls: mode === "normal" ? [a] : [a, b]
     };
   }
@@ -69,6 +71,18 @@
     App.$("#dice-detail").innerHTML = html;
   }
 
+  /* 先让 3D 骰子演完，再显示结果、写日志、告诉 DM。
+     点数早就算好了，动画只是把它"演"出来；关掉动画或设备不支持时直接显示。 */
+  function present(dice, anim, then) {
+    const d3 = App.dice3d;
+    if (d3 && dice && dice.length && d3.enabled()) {
+      App.$("#die-face").textContent = "…";
+      d3.play(dice, anim).then(then);
+    } else {
+      then();
+    }
+  }
+
   function tellDM(text, autoReply) {
     if (!App.$("#dice-to-dm").checked && !autoReply) return;
     App.dm.addRoll(text, autoReply);
@@ -80,9 +94,12 @@
     doRoll(expr) {
       const res = roll(expr);
       if (!res) { show("?", "看不懂这个式子，试试 2d6+3"); return null; }
-      show(res.total, `<b>${res.total}</b>　${App.esc(res.text)}`);
-      App.log(`掷 <b>${App.esc(expr)}</b> = <b>${res.total}</b>　<small>${App.esc(res.text)}</small>`);
-      tellDM(`掷骰 ${expr} = ${res.total}（${res.text}）`);
+      const html = `<b>${res.total}</b>　${App.esc(res.text)}`;
+      present(res.dice, { caption: `<b>${res.total}</b><small>${App.esc(res.text)}</small>` }, () => {
+        show(res.total, html);
+        App.log(`掷 <b>${App.esc(expr)}</b> = <b>${res.total}</b>　<small>${App.esc(res.text)}</small>`);
+        tellDM(`掷骰 ${expr} = ${res.total}（${res.text}）`);
+      });
       return res;
     },
 
@@ -92,16 +109,32 @@
       const modeText = { normal: "", adv: "（优势）", dis: "（劣势）" }[c.mode];
       const verdict = (c.tierLabel || (c.success ? "成功" : "失败")) + (c.crit ? "（骰出最大，升一档）" : c.fumble ? "（骰出最小，降一档）" : "");
       const sign = c.bonus >= 0 ? "+" : "";
-      show(c.nat, `${label}检定${modeText}<br><b>${c.total}</b> = ${c.rolls.join("/")} ${sign}${c.bonus}　vs ${dc}　<b>${verdict}</b>`,
-        c.crit ? "crit" : c.fumble ? "fumble" : "");
-      App.log(`${label}判定${modeText} <b>${c.total}</b> vs ${dc} → <b>${App.esc(verdict)}</b>`, c.success ? "good" : "bad");
-      const ms = c.margin >= 0 ? "+" + c.margin : c.margin;
-      tellDM(`【判定结果·程序计算】${label}${modeText}：骰出 ${c.rolls.join("/")}，${sign}${c.bonus}，合计 ${c.total}，难度 ${dc}，差值 ${ms} → ${verdict}。` +
-        (c.tierLabel ? `请严格按「${c.tierLabel}」描写结果，不要改档。` : ""), fromDM);
+      const tone = c.crit ? "crit" : c.fumble ? "fumble" : "";
+      // 优势/劣势掷两颗：没被采用的那颗落地后变暗
+      const keep = c.rolls.length > 1 ? c.rolls.indexOf(c.nat) : 0;
+      const dice = c.rolls.map((value, i) => ({ sides: c.die, value, dim: i !== keep }));
+      const caption = `<b>${c.total}</b><small>${App.esc(label)}检定${modeText}　${c.nat} ${sign}${c.bonus}　vs ${dc}</small><em>${App.esc(verdict)}</em>`;
+      present(dice, { caption, tone }, () => {
+        show(c.nat, `${label}检定${modeText}<br><b>${c.total}</b> = ${c.rolls.join("/")} ${sign}${c.bonus}　vs ${dc}　<b>${verdict}</b>`, tone);
+        App.log(`${label}判定${modeText} <b>${c.total}</b> vs ${dc} → <b>${App.esc(verdict)}</b>`, c.success ? "good" : "bad");
+        const ms = c.margin >= 0 ? "+" + c.margin : c.margin;
+        tellDM(`【判定结果·程序计算】${label}${modeText}：骰出 ${c.rolls.join("/")}，${sign}${c.bonus}，合计 ${c.total}，难度 ${dc}，差值 ${ms} → ${verdict}。` +
+          (c.tierLabel ? `请严格按「${c.tierLabel}」描写结果，不要改档。` : ""), fromDM);
+      });
       return c;
     },
 
     init() {
+      // 「3D 动画」开关：设备不支持 3D 时藏起来
+      const t3 = App.$("#dice-3d");
+      if (t3) {
+        if (!App.dice3d || !App.dice3d.supported()) t3.closest("label").hidden = true;
+        else {
+          t3.checked = App.dice3d.enabled();
+          t3.addEventListener("change", () => App.dice3d.setEnabled(t3.checked));
+        }
+      }
+
       const sides = [4, 6, 8, 10, 12, 20, 100];
       const wrap = App.$("#dice-buttons");
       wrap.innerHTML = sides.map((s) => `<button class="btn" data-d="${s}">d${s}</button>`).join("") +
