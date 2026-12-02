@@ -66,8 +66,7 @@
     lines.push(`在场的 NPC：${pres.length ? pres.join("、") : "没有"}。`);
 
     // 桌面
-    const others = (s.tokens || []).filter((t) => t.kind !== "player");
-    if (others.length) lines.push("战场棋子：" + others.map((t) => `${t.name}(${t.kind === "enemy" ? "敌" : "友"})`).join("、") + "。");
+    if (App.pieces) { const pos = App.pieces.text(); if (pos) lines.push(pos); }
     lines.push(s.combat?.active ? `正在战斗，第 ${s.combat.round} 回合。` : "当前不在战斗中。");
     return lines.join("\n");
   }

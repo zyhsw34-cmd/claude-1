@@ -76,6 +76,7 @@
     });
     App.state.tokens = keep.concat(locals);
     App.state.selectedToken = null;
+    if (App.story) App.story().present = []; // 换了地点，上一个地方的人不再算在场
   }
 
   /* DM 写到了主线人物的名字 → 让他出现在场景里（每个场景每人一次） */
@@ -90,12 +91,9 @@
       const name = shortName(npc);
       if (App.state.tokens.some((t) => t.npcId === npc.id || t.name === name)) { s.met.push(npc.id); continue; }
       if (!aliases(npc).some((a) => text.includes(a))) continue;
-      // 找一个空格子：从右上角往左下找
-      const taken = new Set(App.state.tokens.map((t) => `${t.x},${t.y}`));
-      let x = b.cols - 2, y = 1;
-      for (let i = 0; i < b.cols * b.rows && taken.has(`${x},${y}`); i++) {
-        x--; if (x < 1) { x = b.cols - 2; y = (y + 1) % b.rows; }
-      }
+      // 放在那句话里提到的区域；没提到区域就放在玩家身边（见 pieces.js）
+      const alias = aliases(npc).find((a) => text.includes(a));
+      const { x, y } = App.pieces.guessSpot(text, alias);
       App.state.tokens.push({ id: App.uid(), kind: "npc", npcId: npc.id, name, x, y, hp: 10, maxHp: 10, initBonus: 1 });
       s.met.push(npc.id);
       changed = true;
@@ -134,27 +132,11 @@
     renderLedger();
   }
 
-  /* 【登场：名字】【退场：名字】（ledger.js 解析后调用这里） */
-  const findNpc = (name) => ((App.preset().story && App.preset().story.npcs) || [])
-    .find((n) => n.name === name || aliases(n).some((a) => name.includes(a)));
-  function enter(name) {
-    const npc = findNpc(name), b = App.preset().board;
-    const short = npc ? shortName(npc) : String(name).slice(0, 4);
-    if (App.state.tokens.some((t) => (npc && t.npcId === npc.id) || t.name === short)) return;
-    const taken = new Set(App.state.tokens.map((t) => `${t.x},${t.y}`));
-    let x = b.cols - 2, y = 1;
-    for (let i = 0; i < b.cols * b.rows && taken.has(`${x},${y}`); i++) { x--; if (x < 1) { x = b.cols - 2; y = (y + 1) % b.rows; } }
-    App.state.tokens.push({ id: App.uid(), kind: "npc", npcId: npc ? npc.id : null, name: short, x, y, hp: 10, maxHp: 10, initBonus: 1 });
-    if (npc && !st().met.includes(npc.id)) st().met.push(npc.id);
-  }
-  function leave(name) {
-    const npc = findNpc(name), short = npc ? shortName(npc) : String(name).slice(0, 4);
-    App.state.tokens = App.state.tokens.filter((t) => t.kind === "player" || !((npc && t.npcId === npc.id) || t.name === short));
-    App.state.combat.order = App.state.combat.order.filter((o) => App.state.tokens.some((t) => t.id === o.tokenId));
-  }
+  /* 【登场】【移动】【退场】的具体摆放在 pieces.js，这里只记「这个人在本场景见过了」 */
+  function markMet(npcId) { if (npcId && !st().met.includes(npcId)) st().met.push(npcId); }
 
   App.scene = {
-    enterPlace, enter, leave,
+    enterPlace, markMet, shortName,
     init() {
       // 老存档：第一次打开时，当前位置的场景直接认作「已经布置好」，不打乱棋子
       const s = st();

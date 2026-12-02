@@ -2,14 +2,16 @@
    ledger.js —— 「账本」：物品、线索、在场人物、当前场景。
    DM 在回复里写标记，这里检查后入账，聊天里显示成小标签，点标签可以撤销：
      【获得：时针】【失去：艾迪恩硬币】【线索：表背面的钢印】【推进：下一幕】
-     【生命：-2】【星芒：-1】【艾迪恩币：+5】【登场：多莉·缝针】【退场：多莉·缝针】
+     【生命：-2】【星芒：-1】【艾迪恩币：+5】
+     【登场：花火@舞台】【登场：敌人·忆域迷因@观众席】【移动：多莉@前台】【退场：保安】
+     （棋子怎么摆见 pieces.js）
      【场景：一句话记下现在在哪、谁在场、正在发生什么】（玩家看不到，只给 DM 下一轮用）
    检查不通过的标记会变成灰色，并在聊天里告诉 DM 为什么没执行。
    你自己手动改物品、线索时，也会弹出提示，并告诉 DM。
    界面：页面上有 <div id="ledger"> 就画在那里，没有就画在角色卡的背包一栏。
    ========================================================= */
 (function (App) {
-  const TAG = /【(获得|失去|线索|推进|生命|星芒|星芒点|幸运点|艾迪恩币|信用点|登场|退场|场景)[:：]\s*([^】]*)】/g;
+  const TAG = /【(获得|失去|线索|推进|生命|星芒|星芒点|幸运点|艾迪恩币|信用点|登场|退场|移动|场景)[:：]\s*([^】]*)】/g;
   const SPLIT = /[、，,；;\n]+/;
   const norm = (s) => String(s).replace(/[\s「」『』《》()（）·×x*\d]+/g, "");
 
@@ -116,17 +118,28 @@
         return rec;
       }
       case "登场": {
-        const n = npcName(v), list = present();
-        if (!list.includes(n)) list.push(n);
-        rec.value = n;
-        if (App.scene && App.scene.enter) App.scene.enter(n);
+        const r = App.pieces.add(v);
+        if (!r.ok) return Object.assign(rec, r);
+        Object.assign(rec, r, { op: r.op || (r.from ? "move" : "add") });
+        if (r.already) return Object.assign(rec, { quiet: true });
+        const n = r.npcName || r.name, list = present();
+        if (!list.includes(n)) { list.push(n); rec.addedPresent = n; }
+        const t = App.state.tokens.find((k) => k.id === r.tokenId);
+        if (t && App.scene?.markMet) App.scene.markMet(t.npcId);
+        rec.value = v;
         return rec;
       }
+      case "移动": {
+        const r = App.pieces.move(v);
+        return Object.assign(rec, r, { op: "move", value: v });
+      }
       case "退场": {
-        const n = npcName(v), list = present(), i = list.indexOf(n);
-        if (i >= 0) list.splice(i, 1);
-        rec.value = n;
-        if (App.scene && App.scene.leave) App.scene.leave(n);
+        const r = App.pieces.remove(v);
+        if (!r.ok) return Object.assign(rec, r);
+        Object.assign(rec, r, { op: "remove" });
+        const list = present(), full = r.saved.npcId ? (App.preset().story?.npcs || []).find((x) => x.id === r.saved.npcId)?.name : null;
+        const i = list.findIndex((x) => x === full || x === r.name || norm(x).includes(norm(r.name)));
+        if (i >= 0) rec.removedPresent = list.splice(i, 1)[0];
         return rec;
       }
       default: {
@@ -153,8 +166,13 @@
       case "失去": { const list = items().slice(); list.splice(Math.min(rec.at, list.length), 0, rec.removed); setItems(list); break; }
       case "线索": { const i = st.clues.indexOf(rec.value); if (i >= 0) st.clues.splice(i, 1); break; }
       case "推进": App.director.setAct(rec.from); break;
-      case "登场": { const l = present(), i = l.indexOf(rec.value); if (i >= 0) l.splice(i, 1); App.scene?.leave?.(rec.value); break; }
-      case "退场": { const l = present(); if (!l.includes(rec.value)) l.push(rec.value); App.scene?.enter?.(rec.value); break; }
+      case "登场": case "移动": case "退场": {
+        App.pieces.undo(rec);
+        const l = present();
+        if (rec.addedPresent) { const i = l.indexOf(rec.addedPresent); if (i >= 0) l.splice(i, 1); }
+        if (rec.removedPresent && !l.includes(rec.removedPresent)) l.push(rec.removedPresent);
+        break;
+      }
       default: if (rec.field) bump(rec.field, -rec.delta);
     }
     rec.undone = true;
@@ -171,7 +189,7 @@
       m.changes.push(rec);
       if (!rec.ok && !rec.quiet) fails.push(`【${kind}：${rec.value}】没有执行：${rec.why}`);
     }
-    m.changes.filter((r) => r.ok && !r.hidden).forEach((r) => App.toast(label(r), r.kind === "失去" || r.delta < 0 ? "bad" : "good"));
+    m.changes.filter((r) => r.ok && !r.hidden && !r.quiet).forEach((r) => App.toast(label(r), r.kind === "失去" || r.delta < 0 ? "bad" : "good"));
     if (fails.length) App.dm.addSystem(fails.join("；") + "。");
   }
 
@@ -181,8 +199,9 @@
       case "失去": return "− " + (r.removed || r.value);
       case "线索": return "线索：" + r.value;
       case "推进": return "进入下一幕";
-      case "登场": return r.value + " 登场";
-      case "退场": return r.value + " 离开";
+      case "登场": return r.from ? `${r.name} → ${r.zone || "新位置"}` : `${r.name} 登场${r.zone ? " · " + r.zone : ""}`;
+      case "移动": return `${r.name} → ${r.zone || "新位置"}`;
+      case "退场": return (r.name || r.value) + " 离开";
       default: {
         const L = App.preset().labels || {};
         const name = { hp: "生命", luck: L.luck || "幸运点", credits: L.credits || "信用点" }[r.field] || r.kind;
